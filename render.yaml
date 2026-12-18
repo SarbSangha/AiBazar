@@ -1,0 +1,13 @@
+# Render Blueprint: New > Blueprint, pick this repo, and Render creates the service.
+services:
+  - type: web
+    name: imagebazar
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Uploads and deletes need this value in an X-Admin-Token header.
+      # Render generates it; find it under the service's Environment tab.
+      - key: ADMIN_TOKEN
+        generateValue: true
