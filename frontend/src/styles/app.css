@@ -23,6 +23,7 @@ main { display: block; }
 /* hero */
 /* 5:6 split ≈ the design's 560px / 720px at 1440, and keeps that ratio when wider */
 .hero { padding-top: 64px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(520px, 5fr) minmax(0, 6fr); gap: 64px; align-items: center; }
+.hero .t-display { max-width: 560px; } /* wrap like the design: "Real India, in / every frame." */
 .hero-art { position: relative; height: 640px; }
 .hero-mosaic {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; height: 640px; overflow: hidden; border-radius: 18px;
