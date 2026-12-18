@@ -7,9 +7,10 @@ body { min-width: 320px; }
 .page { min-height: 100vh; }
 main { display: block; }
 
-/* The design is drawn at 1440px with 48px gutters. Keep that look and cap content
-   at 1344px on wider screens while section backgrounds still run edge to edge. */
-.wrap { padding-inline: max(48px, calc((100% - 1344px) / 2)); }
+/* The design is drawn at 1440px with 48px gutters (≈3.3% each side). Keep that
+   proportion on wider screens so content fills the width like the design, and only
+   cap it (at 1760px) on very wide monitors. Section backgrounds still run edge to edge. */
+.wrap { padding-inline: max(48px, 3.333vw, calc((100% - 1760px) / 2)); }
 .sec-pad { padding-block: 96px; }
 
 /* header */
@@ -20,7 +21,8 @@ main { display: block; }
 .hsearch:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* hero */
-.hero { padding-top: 64px; padding-bottom: 88px; display: grid; grid-template-columns: 560px 1fr; gap: 64px; align-items: center; }
+/* 5:6 split ≈ the design's 560px / 720px at 1440, and keeps that ratio when wider */
+.hero { padding-top: 64px; padding-bottom: 88px; display: grid; grid-template-columns: minmax(520px, 5fr) minmax(0, 6fr); gap: 64px; align-items: center; }
 .hero-art { position: relative; height: 640px; }
 .hero-mosaic {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; height: 640px; overflow: hidden; border-radius: 18px;
