@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, formatCount, formatINR, mediaUrl } from '../api';
 import { KINDS, TRENDING } from '../brand';
@@ -6,17 +6,12 @@ import { useAsync } from '../hooks';
 import { useStore } from '../store';
 import Icon from '../components/Icon';
 import ImageGrid from '../components/ImageGrid';
+import PreviewModal from '../components/PreviewModal';
 import SubscribeForm from '../components/SubscribeForm';
 
 const m = (file) => mediaUrl(`/media/${file}`);
 
 /* ---------- Hero ---------- */
-
-const HERO_COLUMNS = [
-  { offset: 72, tiles: [['e6ec1db368c7dc4b4a5eff8b800e5305.jpg', 300], ['a7c59251a7bb81ffcc1f84fa653ad8a4.jpg', 220], ['16d54c8a60dd02c3cc17357409c22a23.jpg', 200]] },
-  { offset: 0, tiles: [['a2d14a2ddefd75f6634afecfe4b01729.jpg', 230], ['b1334f2474f3d3f65e1613c01c85eceb.jpg', 290], ['fda57a19eb69b2fc2e03d2124163a6c2.jpg', 200]] },
-  { offset: 128, tiles: [['c364ee9c681748c922148d8551ebb84e.jpg', 220], ['57ba240d70778dfbff9db0ce39aab550.jpg', 300]] },
-];
 
 function HeroSearch() {
   const navigate = useNavigate();
@@ -60,12 +55,14 @@ function HeroSearch() {
   );
 }
 
-function HeroFloatCard() {
-  const { addToCart } = useStore();
-  const { data: img } = useAsync(() => api.image('IB-2410387'), []);
-  if (!img) return null;
+/* Price card that pops up beside whichever hero image is hovered (or focused). */
+function HeroHoverCard({ hover, onEnter, onLeave }) {
+  const { cart, addToCart } = useStore();
+  const { img, x, y } = hover;
+  const inCart = cart.includes(img.code);
   return (
-    <div className="float-card hero-float" style={{ width: 300, padding: 14, left: -36, bottom: 72 }}>
+    <div key={img.code} className="float-card hero-float hero-pop" style={{ width: CARD_W, padding: 14, left: x, top: y }}
+      onMouseEnter={onEnter} onMouseLeave={onLeave}>
       <div className="row g12">
         <img src={mediaUrl(img.url)} alt="" style={{ width: 52, height: 52, borderRadius: 10, objectFit: 'cover' }} />
         <div className="grow">
@@ -78,10 +75,80 @@ function HeroFloatCard() {
           <p className="t-meta">Large · Standard license</p>
           <p className="serif" style={{ fontSize: 30, lineHeight: 1 }}>{formatINR(img.price_inr)}</p>
         </div>
-        <button className="btn btn-primary btn-sm" type="button" onClick={() => addToCart(img)}>
-          <Icon name="cart" />Add
+        <button className="btn btn-primary btn-sm" type="button" disabled={inCart} onClick={() => addToCart(img)}>
+          <Icon name={inCart ? 'check' : 'cart'} />{inCart ? 'Added' : 'Add'}
         </button>
       </div>
+    </div>
+  );
+}
+
+const CARD_W = 300;
+const CARD_H = 132;
+const TILE_HEIGHTS = [300, 220, 260, 200, 280, 230];
+const COLUMN_SECONDS = [46, 38, 54]; // one full loop per column; different speeds look natural
+
+/**
+ * Three columns of the newest images drifting slowly downward in an endless loop.
+ * Each column holds its images twice and slides by exactly one set (-50% → 0),
+ * so the loop has no visible jump. Hovering pauses it and shows the price card.
+ */
+function HeroMosaic() {
+  const { data } = useAsync(() => api.images({ page_size: 12, sort: 'newest' }), []);
+  const artRef = useRef(null);
+  const hideTimer = useRef(null);
+  const [hover, setHover] = useState(null);
+  const [preview, setPreview] = useState(null);
+
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+
+  const show = (img, el) => {
+    clearTimeout(hideTimer.current);
+    const box = artRef.current.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const x = Math.max(-36, Math.min(r.left - box.left + r.width / 2 - CARD_W / 2, box.width - CARD_W + 36));
+    const y = Math.max(8, Math.min(r.bottom - box.top - 48, box.height - CARD_H - 8));
+    setHover({ img, x, y });
+  };
+  // A short delay lets the pointer travel from the image onto the card to press "Add".
+  const hide = () => { hideTimer.current = setTimeout(() => setHover(null), 200); };
+  const keep = () => clearTimeout(hideTimer.current);
+
+  const items = data?.items || [];
+  const columns = [0, 1, 2].map((c) => items.filter((_, i) => i % 3 === c));
+
+  return (
+    <div ref={artRef} className={`hero-art ${hover ? 'is-paused' : ''}`}>
+      <div className="hero-mosaic">
+        {columns.map((col, ci) => (
+          <div key={ci} className="mcol">
+            {col.length === 0 ? (
+              TILE_HEIGHTS.slice(ci, ci + 3).map((h, k) => <div key={k} className="skel mtile" style={{ height: h }} />)
+            ) : (
+              <div className="mtrack" style={{ animationDuration: `${COLUMN_SECONDS[ci]}s`, animationDelay: `-${ci * 9}s` }}>
+                {[...col, ...col].map((img, k) => {
+                  const copy = k >= col.length; // second set exists only for the seamless loop
+                  return (
+                    <button key={k} type="button" className="coll mtile"
+                      style={{ height: TILE_HEIGHTS[(k % col.length + ci * 2) % TILE_HEIGHTS.length] }}
+                      aria-label={`Preview ${img.title}`} aria-hidden={copy || undefined} tabIndex={copy ? -1 : 0}
+                      onMouseEnter={(e) => show(img, e.currentTarget)} onMouseLeave={hide}
+                      onFocus={(e) => show(img, e.currentTarget)} onBlur={hide}
+                      onClick={() => setPreview(img)}>
+                      <img src={mediaUrl(img.url)} alt="" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {hover && <HeroHoverCard hover={hover} onEnter={keep} onLeave={hide} />}
+      <span className="float-card row g6 t-sm medium" style={{ right: 18, top: 28, padding: '8px 14px 8px 10px', borderRadius: 999 }}>
+        <span style={{ color: '#136F4F' }}><Icon name="check" /></span>Model released
+      </span>
+      {preview && <PreviewModal image={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }
@@ -104,23 +171,7 @@ function Hero() {
           ))}
         </div>
       </div>
-      <div className="hero-art">
-        <div className="hero-mosaic">
-          {HERO_COLUMNS.map((col, i) => (
-            <div key={i} className="col g16" style={{ marginTop: col.offset }}>
-              {col.tiles.map(([file, h]) => (
-                <Link key={file} className="coll" to="/search" style={{ height: h, borderRadius: 14 }}>
-                  <img src={m(file)} alt="" />
-                </Link>
-              ))}
-            </div>
-          ))}
-        </div>
-        <HeroFloatCard />
-        <span className="float-card row g6 t-sm medium" style={{ right: 18, top: 28, padding: '8px 14px 8px 10px', borderRadius: 999 }}>
-          <span style={{ color: '#136F4F' }}><Icon name="check" /></span>Model released
-        </span>
-      </div>
+      <HeroMosaic />
     </section>
   );
 }

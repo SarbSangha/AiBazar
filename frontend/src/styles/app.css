@@ -24,9 +24,22 @@ main { display: block; }
 .hero-art { position: relative; height: 640px; }
 .hero-mosaic {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; height: 640px; overflow: hidden; border-radius: 18px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  /* Soft fade at both ends so images drift in from the top and out at the bottom. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 78%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 78%, transparent);
 }
-.hero-mosaic .coll { flex: none; }
+.mcol { min-width: 0; overflow: hidden; }
+.mtrack { display: flex; flex-direction: column; animation: heroDrift linear infinite; will-change: transform; }
+/* margin (not gap) so the two copies are exactly half the track each: no jump on loop */
+.mtile { display: block; flex: none; width: 100%; margin: 0 0 16px; padding: 0; border: 0; border-radius: 14px; cursor: zoom-in; }
+@keyframes heroDrift { from { transform: translateY(-50%); } to { transform: translateY(0); } }
+.hero-mosaic:hover .mtrack, .hero-art.is-paused .mtrack { animation-play-state: paused; }
+.hero-pop { z-index: 3; animation: heroPop 180ms var(--ease) both; }
+@keyframes heroPop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .mtrack { animation: none; }
+  .hero-pop { animation: none; }
+}
 .type-wrap { position: relative; height: 100%; }
 .menu {
   position: absolute; top: calc(100% + 10px); left: 0; z-index: 10; min-width: 180px; margin: 0; padding: 6px; list-style: none;
@@ -113,7 +126,6 @@ button.card-media { display: block; width: 100%; padding: 0; border: 0; cursor: 
   .hero { grid-template-columns: 1fr; }
   .hero-art { height: 520px; }
   .hero-mosaic { height: 520px; }
-  .hero-float { left: 16px !important; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px !important; }
   .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 240px; }
@@ -156,6 +168,7 @@ button.card-media { display: block; width: 100%; padding: 0; border: 0; cursor: 
   .bigsearch .btn-primary { padding: 0 16px !important; height: 44px !important; }
   .hero-art { height: 420px; }
   .hero-mosaic { height: 420px; gap: 10px; }
+  .mtile { margin-bottom: 10px; }
   .hero-float { display: none; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .card-meta { padding: 10px 10px 12px; }
