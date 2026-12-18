@@ -17,7 +17,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Image Bazar API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AI Stock Bazar API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

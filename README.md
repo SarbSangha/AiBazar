@@ -1,4 +1,4 @@
-# Image Bazar
+# AI Stock Bazar
 
 A stock-image marketplace for India: list, search, preview and add images to a cart.
 The home page follows the design in `Home · Desktop-html/`.

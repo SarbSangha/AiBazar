@@ -1,7 +1,7 @@
 # Render Blueprint: New > Blueprint, pick this repo, and Render creates the service.
 services:
   - type: web
-    name: imagebazar
+    name: aistockbazar
     runtime: docker
     plan: free
     healthCheckPath: /api/health
