@@ -6,7 +6,7 @@ import SubscribeForm from './SubscribeForm';
 const COLUMNS = [
   ['Explore', [['Categories', '/search'], ['Collections', '/#collections'], ['Freshly added', '/search?sort=newest'], ['Trending searches', '/search?q=Diwali']]],
   ['Licensing', [['Pricing', '/#pricing'], ['License agreement', '#'], ['Standard vs extended', '#'], ['GST invoices', '#']]],
-  ['Company', [['About', '#'], ['Contributors', '#'], ['Contact', '#'], ['Careers', '#']]],
+  ['Company', [['About', '#'], ['Contributors', '/admin'], ['Contact', '#'], ['Careers', '#']]],
   ['Help', [['FAQ', '#'], ['Refund policy', '#'], ['Privacy', '#'], ['Terms of use', '#']]],
 ];
 

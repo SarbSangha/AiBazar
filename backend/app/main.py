@@ -2,44 +2,66 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
-from .config import CORS_ORIGINS, FRONTEND_DIST, MEDIA_DIR
+from . import config
+from .auth import warn_if_open
+from .db import engine, migrate
 from .routers import catalog, images
-from .seed import seed
+from .storage import IMMUTABLE, LocalStorage, get_storage
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-    seed()  # creates tables; inserts demo catalogue only when the DB is empty
+    warn_if_open()
+    migrate()
+    get_storage()  # fail fast on bad storage settings
+    if config.SEED_ON_START:
+        from .seed import seed
+
+        seed()  # inserts the demo catalogue only when the database is empty
     yield
 
 
-app = FastAPI(title="AI Stock Bazar API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AI Stock Bazar API", version="0.2.0", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(images.router)
 app.include_router(catalog.router)
-app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
+
+
+class CachedStatic(StaticFiles):
+    """Rendition file names change whenever their content does, so browsers may cache them for a year."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = IMMUTABLE
+        return response
+
+
+# With local storage this app serves the public renditions; with S3 a CDN does.
+if config.STORAGE == "local":
+    public_dir = LocalStorage(config.MEDIA_DIR).public_root
+    app.mount("/media", CachedStatic(directory=public_dir), name="media")
 
 
 @app.get("/api/health", tags=["meta"])
 def health():
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
     return {"ok": True}
 
 
 # In production the built React app (frontend/dist) is served by this same process,
 # so the whole site lives at one URL. In development Vite serves it instead.
-if FRONTEND_DIST.is_dir():
-    _dist = FRONTEND_DIST.resolve()
+if config.FRONTEND_DIST.is_dir():
+    _dist = config.FRONTEND_DIST.resolve()
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):

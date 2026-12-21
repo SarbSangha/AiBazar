@@ -8,7 +8,9 @@ import Icon from '../components/Icon';
 import ImageGrid from '../components/ImageGrid';
 
 const SORTS = [
+  { value: 'relevance', label: 'Most relevant', needsQuery: true },
   { value: 'newest', label: 'Newest first' },
+  { value: 'popular', label: 'Most popular' },
   { value: 'price_asc', label: 'Price: low to high' },
   { value: 'price_desc', label: 'Price: high to low' },
 ];
@@ -24,7 +26,7 @@ export default function Search() {
   const category = params.get('category') || 'all';
   const collection = params.get('collection') || '';
   const kind = params.get('kind') || 'all';
-  const sort = params.get('sort') || 'newest';
+  const sort = params.get('sort') || (q ? 'relevance' : 'newest');
   const mode = params.get('cart') ? 'cart' : params.get('saved') ? 'saved' : null;
 
   const [draft, setDraft] = useState(q);
@@ -78,7 +80,7 @@ export default function Search() {
             <div className="selwrap">
               <select className="input select" aria-label="Sort" value={sort} style={{ height: 38, fontSize: 14 }}
                 onChange={(e) => update({ sort: e.target.value })}>
-                {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                {SORTS.filter((s) => q || !s.needsQuery).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
               <Icon name="chevron" />
             </div>

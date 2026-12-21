@@ -10,7 +10,9 @@ export default function ImageCard({ image, onPreview }) {
   return (
     <article className="card reveal">
       <button type="button" className="card-media" onClick={() => onPreview(image)} aria-label={`Preview ${image.title}`}>
-        <img src={mediaUrl(image.url)} alt={image.title} loading="lazy" />
+        <img src={mediaUrl(image.thumb_url)} srcSet={`${mediaUrl(image.thumb_url)} 480w, ${mediaUrl(image.url)} 960w`}
+          sizes="(max-width: 640px) 100vw, 360px" width={image.width} height={image.height}
+          alt={image.title} loading="lazy" decoding="async" style={{ backgroundColor: image.color }} />
         <span className="card-res badge b-dark mono">{image.code}</span>
       </button>
       <div className="card-actions">

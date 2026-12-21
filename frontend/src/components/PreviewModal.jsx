@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { formatINR, mediaUrl } from '../api';
-import { BRAND } from '../brand';
 import { useStore } from '../store';
 import Icon from './Icon';
 
@@ -28,10 +27,8 @@ export default function PreviewModal({ image, onClose }) {
       <div className="scrim" onClick={onClose} />
       <div className="modal preview">
         <div className="wm preview-media">
-          <img src={mediaUrl(image.url)} alt={image.title} />
-          <div className="wm-grid" aria-hidden="true">
-            {Array.from({ length: 9 }, (_, i) => <span key={i}>{BRAND}</span>)}
-          </div>
+          {/* The watermark is baked into preview_url by the server. */}
+          <img src={mediaUrl(image.preview_url)} alt={image.title} style={{ backgroundColor: image.color }} />
         </div>
         <div className="col g16 preview-side">
           <div className="row between">

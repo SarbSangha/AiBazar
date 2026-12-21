@@ -3,6 +3,7 @@ import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import Footer from './components/Footer';
 import Header, { TopBar } from './components/Header';
 import Toast from './components/Toast';
+import Admin from './pages/Admin';
 import Home from './pages/Home';
 import Search from './pages/Search';
 
@@ -38,6 +39,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/search" element={<Search />} />
+          <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

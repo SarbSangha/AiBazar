@@ -1,14 +1,20 @@
 """Seed the database with the catalogue shown in the home design.
 
-Run:  python -m app.seed          (adds seed data if the DB is empty)
-      python -m app.seed --reset  (wipes the DB first)
+Run:  python -m app.seed          (adds seed data if the database is empty)
+      python -m app.seed --reset  (deletes every image, category and collection first)
 """
+import logging
 import sys
 from datetime import datetime, timedelta, timezone
 
-from .config import DB_PATH, MEDIA_DIR
-from .db import get_conn, init_db
-from .imageinfo import image_size
+from sqlalchemy import delete, func, select
+
+from . import services
+from .config import SEED_DIR
+from .db import migrate, session_scope
+from .models import Category, Collection, Image, Tag, collection_images
+
+log = logging.getLogger("seed")
 
 CATEGORIES = [
     # slug, name, cover file
@@ -72,47 +78,50 @@ COLLECTIONS = [
 
 
 def seed(reset: bool = False) -> None:
-    if reset and DB_PATH.exists():
-        DB_PATH.unlink()
-    init_db()
-    with get_conn() as conn:
-        if conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]:
-            print("Database already has images; skipping seed (use --reset to start over).")
+    with session_scope() as db:
+        if reset:
+            for image in db.scalars(select(Image)):
+                services.remove_files(image)
+            for model in (collection_images, Image, Tag, Collection, Category):
+                db.execute(delete(model))
+        elif db.scalar(select(func.count()).select_from(Image)):
             return
 
-        conn.executemany(
-            "INSERT INTO categories (slug, name, cover, sort_order) VALUES (?, ?, ?, ?)",
-            [(s, n, c, i) for i, (s, n, c) in enumerate(CATEGORIES)],
-        )
+        cats = {}
+        for i, (slug, name, _cover) in enumerate(CATEGORIES):
+            cats[slug] = Category(slug=slug, name=name, sort_order=i)
+            db.add(cats[slug])
+        db.flush()
 
         now = datetime.now(timezone.utc).replace(microsecond=0)
+        by_file: dict[str, Image] = {}
         for i, (code, title, cat, fname, price, released, tags) in enumerate(IMAGES):
-            size = image_size(MEDIA_DIR / fname) or (None, None)
-            created = (now - timedelta(hours=6 * i)).strftime("%Y-%m-%d %H:%M:%S")
-            conn.execute(
-                """INSERT INTO images (code, title, category_slug, filename, width, height, tags,
-                                       price_inr, model_released, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (code, title, cat, fname, size[0], size[1], tags, price, released, created),
+            meta = services.ImageMeta(
+                title=title, category=cat, tags=services.clean_tags(tags), price_inr=price,
+                model_released=bool(released), code=code, created_at=now - timedelta(hours=6 * i),
             )
+            by_file[fname] = services.create_image(db, (SEED_DIR / fname).read_bytes(), meta)
+
+        for slug, _name, cover in CATEGORIES:
+            cats[slug].cover_image_id = by_file[cover].id
 
         for slug, name, cover, featured, order, sel in COLLECTIONS:
-            conn.execute(
-                "INSERT INTO collections (slug, name, cover, featured, sort_order) VALUES (?, ?, ?, ?, ?)",
-                (slug, name, cover, featured, order),
-            )
-            cats = sel.get("categories", [])
-            codes = sel.get("codes", [])
-            conn.execute(
-                f"""INSERT OR IGNORE INTO collection_images (collection_slug, image_id)
-                    SELECT ?, id FROM images
-                    WHERE category_slug IN ({",".join("?" * len(cats)) or "''"})
-                       OR code IN ({",".join("?" * len(codes)) or "''"})""",
-                (slug, *cats, *codes),
-            )
+            col = Collection(slug=slug, name=name, featured=bool(featured), sort_order=order,
+                             cover_image_id=by_file[cover].id)
+            db.add(col)
+            db.flush()
+            ids = db.scalars(
+                select(Image.id).join(Category).where(
+                    Category.slug.in_(sel.get("categories", [])) | Image.code.in_(sel.get("codes", []))
+                )
+            ).all()
+            db.execute(collection_images.insert(), [
+                {"collection_id": col.id, "image_id": i, "added_at": now} for i in ids
+            ])
 
-    print(f"Seeded {len(IMAGES)} images, {len(CATEGORIES)} categories, {len(COLLECTIONS)} collections.")
+    log.info("Seeded %d images, %d categories, %d collections.", len(IMAGES), len(CATEGORIES), len(COLLECTIONS))
 
 
 if __name__ == "__main__":
+    migrate()
     seed(reset="--reset" in sys.argv)

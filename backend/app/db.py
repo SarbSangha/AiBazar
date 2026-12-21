@@ -1,81 +1,56 @@
-import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 
-from .config import DB_PATH
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS categories (
-    slug        TEXT PRIMARY KEY,
-    name        TEXT NOT NULL UNIQUE,
-    cover       TEXT,
-    sort_order  INTEGER NOT NULL DEFAULT 0
-);
+from .config import DATA_DIR, DATABASE_URL, IS_SQLITE
 
-CREATE TABLE IF NOT EXISTS collections (
-    slug        TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    cover       TEXT,
-    featured    INTEGER NOT NULL DEFAULT 0,
-    sort_order  INTEGER NOT NULL DEFAULT 0
-);
+if IS_SQLITE:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False, "timeout": 15})
 
-CREATE TABLE IF NOT EXISTS images (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    code            TEXT NOT NULL UNIQUE,
-    title           TEXT NOT NULL,
-    description     TEXT NOT NULL DEFAULT '',
-    category_slug   TEXT NOT NULL REFERENCES categories(slug),
-    filename        TEXT NOT NULL,
-    width           INTEGER,
-    height          INTEGER,
-    kind            TEXT NOT NULL DEFAULT 'photo',
-    tags            TEXT NOT NULL DEFAULT '',
-    price_inr       INTEGER NOT NULL DEFAULT 999,
-    model_released  INTEGER NOT NULL DEFAULT 0,
-    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
-);
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")  # readers don't block the writer
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.execute("PRAGMA busy_timeout=15000")
+        cur.close()
+else:
+    engine = create_engine(DATABASE_URL, pool_size=10, max_overflow=10, pool_pre_ping=True, pool_recycle=1800)
 
-CREATE TABLE IF NOT EXISTS collection_images (
-    collection_slug TEXT NOT NULL REFERENCES collections(slug) ON DELETE CASCADE,
-    image_id        INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
-    PRIMARY KEY (collection_slug, image_id)
-);
-
-CREATE TABLE IF NOT EXISTS subscribers (
-    email       TEXT PRIMARY KEY,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_images_category ON images(category_slug);
-CREATE INDEX IF NOT EXISTS idx_images_created ON images(created_at DESC);
-"""
-
-
-def connect() -> sqlite3.Connection:
-    # One connection per request; it may be opened in a worker thread and used on the
-    # event loop (async endpoints), so cross-thread use is allowed. It is never shared.
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 @contextmanager
-def get_conn():
-    conn = connect()
+def session_scope() -> Iterator[Session]:
+    """A session that commits on success and rolls back on error (scripts, CLI)."""
+    session = SessionLocal()
     try:
-        yield conn
-        conn.commit()
+        yield session
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
     finally:
-        conn.close()
+        session.close()
 
 
-def db_dep():
-    """FastAPI dependency yielding a connection per request."""
-    with get_conn() as conn:
-        yield conn
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency: one session per request."""
+    with session_scope() as session:
+        yield session
 
 
-def init_db() -> None:
-    with get_conn() as conn:
-        conn.executescript(SCHEMA)
+def migrate() -> None:
+    """Bring the schema up to date (alembic upgrade head)."""
+    from alembic import command
+    from alembic.config import Config
+
+    from .config import BASE_DIR
+
+    cfg = Config(str(BASE_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BASE_DIR / "migrations"))
+    command.upgrade(cfg, "head")

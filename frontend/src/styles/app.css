@@ -126,6 +126,9 @@ button.card-media { display: block; width: 100%; padding: 0; border: 0; cursor: 
 
 @media (max-width: 1080px) {
   .wrap { padding-inline: 32px; }
+  .hdr { gap: 20px; }
+  .hsearch { width: 180px; }
+  .hdr-auth .btn-ghost { display: none; }
   .hero { grid-template-columns: 1fr; }
   .hero-art { height: 520px; }
   .hero-mosaic { height: 520px; }

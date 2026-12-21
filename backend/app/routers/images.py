@@ -1,76 +1,104 @@
-import os
-import secrets
-import sqlite3
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
 
-from ..config import ALLOWED_TYPES, MAX_UPLOAD_BYTES, MEDIA_DIR
-from ..db import db_dep
-from ..imageinfo import image_size
-from ..repo import IMAGE_SELECT, image_out
-from ..schemas import Image, ImagePage
+from .. import imaging, search, services
+from ..auth import require_admin
+from ..config import MAX_UPLOAD_BYTES
+from ..db import get_db
+from ..models import Category, Image, Tag, collection_images, image_tags
+from ..models import Collection as CollectionModel
+from ..schemas import BulkResult, ImagePage, ImageUpdate, Kind
+from ..schemas import Image as ImageOut
+from ..storage import get_storage
 
 router = APIRouter(prefix="/api/images", tags=["images"])
 
-
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    """If ADMIN_TOKEN is set, uploads and deletes need a matching X-Admin-Token header."""
-    expected = os.getenv("ADMIN_TOKEN")
-    if expected and not (x_admin_token and secrets.compare_digest(x_admin_token, expected)):
-        raise HTTPException(status_code=401, detail="Admin token required")
+LIST_CACHE = "public, max-age=30, stale-while-revalidate=300"
+Sort = Literal["relevance", "newest", "oldest", "popular", "price_asc", "price_desc"]
 
 
 @router.get("", response_model=ImagePage)
 def list_images(
-    q: str | None = Query(default=None, description="Free-text search over title, tags and category"),
+    response: Response,
+    q: str | None = Query(default=None, max_length=200, description="Words to search title, tags, category, code"),
     category: str | None = Query(default=None, description="Category slug"),
     collection: str | None = Query(default=None, description="Collection slug"),
-    kind: Literal["photo", "vector", "illustration"] | None = None,
+    tag: str | None = Query(default=None, description="Exact tag"),
+    kind: Kind | None = None,
+    orientation: Literal["landscape", "portrait", "square"] | None = None,
+    model_released: bool | None = None,
+    min_price: int | None = Query(default=None, ge=0),
+    max_price: int | None = Query(default=None, ge=0),
     codes: str | None = Query(default=None, description="Comma-separated image codes, e.g. a cart"),
-    sort: Literal["newest", "oldest", "price_asc", "price_desc"] = "newest",
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=12, ge=1, le=60),
-    conn: sqlite3.Connection = Depends(db_dep),
+    sort: Sort | None = Query(default=None, description="Defaults to relevance when searching, else newest"),
+    page: int = Query(default=1, ge=1, le=1000),
+    page_size: int = Query(default=24, ge=1, le=100),
+    status: Literal["published", "draft", "all"] = Query(default="published", description="Other than published needs the admin token"),
+    x_admin_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
 ):
-    where, params = [], []
+    if status == "published":
+        stmt = services.published()
+    else:
+        require_admin(x_admin_token)
+        stmt = select(Image) if status == "all" else select(Image).where(Image.status == status)
+    words = search.terms(q)
+    rank = None
+    if words:
+        stmt, rank = search.apply(stmt, words)
     if category:
-        where.append("i.category_slug = ?")
-        params.append(category)
+        stmt = stmt.join(Category, Category.id == Image.category_id).where(Category.slug == category)
     if collection:
-        where.append("i.id IN (SELECT image_id FROM collection_images WHERE collection_slug = ?)")
-        params.append(collection)
+        stmt = stmt.where(
+            Image.id.in_(
+                select(collection_images.c.image_id)
+                .join(CollectionModel, CollectionModel.id == collection_images.c.collection_id)
+                .where(CollectionModel.slug == collection)
+            )
+        )
+    if tag:
+        stmt = stmt.where(
+            Image.id.in_(
+                select(image_tags.c.image_id).join(Tag, Tag.id == image_tags.c.tag_id).where(Tag.name == tag.lower())
+            )
+        )
     if kind:
-        where.append("i.kind = ?")
-        params.append(kind)
+        stmt = stmt.where(Image.kind == kind)
+    if orientation:
+        stmt = stmt.where(Image.orientation == orientation)
+    if model_released is not None:
+        stmt = stmt.where(Image.model_released == model_released)
+    if min_price is not None:
+        stmt = stmt.where(Image.price_inr >= min_price)
+    if max_price is not None:
+        stmt = stmt.where(Image.price_inr <= max_price)
     if codes is not None:
         wanted = [c.strip() for c in codes.split(",") if c.strip()][:200]
-        where.append(f"i.code IN ({','.join('?' * len(wanted)) or 'NULL'})")
-        params += wanted
-    if q:
-        for term in q.split():
-            like = f"%{term}%"
-            where.append("(i.title LIKE ? OR i.tags LIKE ? OR c.name LIKE ? OR i.code LIKE ? OR i.description LIKE ?)")
-            params += [like] * 5
+        stmt = stmt.where(Image.code.in_(wanted))
 
-    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    sort = sort or ("relevance" if rank is not None else "newest")
     order = {
-        "newest": "i.created_at DESC, i.id DESC",
-        "oldest": "i.created_at ASC, i.id ASC",
-        "price_asc": "i.price_inr ASC, i.id DESC",
-        "price_desc": "i.price_inr DESC, i.id DESC",
+        "relevance": [rank] if rank is not None else [Image.created_at.desc()],
+        "newest": [Image.created_at.desc()],
+        "oldest": [Image.created_at.asc()],
+        "popular": [Image.downloads.desc(), Image.created_at.desc()],
+        "price_asc": [Image.price_inr.asc()],
+        "price_desc": [Image.price_inr.desc()],
     }[sort]
 
-    total = conn.execute(
-        f"SELECT COUNT(*) FROM images i JOIN categories c ON c.slug = i.category_slug{clause}", params
-    ).fetchone()[0]
-    rows = conn.execute(
-        f"{IMAGE_SELECT}{clause} ORDER BY {order} LIMIT ? OFFSET ?",
-        [*params, page_size, (page - 1) * page_size],
-    ).fetchall()
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
+    rows = db.scalars(
+        stmt.order_by(*order, Image.id.desc()).limit(page_size).offset((page - 1) * page_size)
+    ).unique().all()
 
+    response.headers["Cache-Control"] = LIST_CACHE if status == "published" else "private, no-store"
     return {
-        "items": [image_out(r) for r in rows],
+        "items": [services.image_out(i) for i in rows],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -78,67 +106,129 @@ def list_images(
     }
 
 
-@router.get("/{code}", response_model=Image)
-def get_image(code: str, conn: sqlite3.Connection = Depends(db_dep)):
-    row = conn.execute(f"{IMAGE_SELECT} WHERE i.code = ?", (code,)).fetchone()
-    if not row:
+def _get(db: Session, code: str, published_only: bool = True) -> Image:
+    stmt = select(Image).where(Image.code == code)
+    if published_only:
+        stmt = stmt.where(Image.status == "published")
+    image = db.scalars(stmt).first()
+    if image is None:
         raise HTTPException(status_code=404, detail="Image not found")
-    return image_out(row)
+    return image
 
 
-def _next_code(conn: sqlite3.Connection) -> str:
-    row = conn.execute("SELECT MAX(CAST(SUBSTR(code, 4) AS INTEGER)) FROM images WHERE code LIKE 'IB-%'").fetchone()
-    return f"IB-{(row[0] or 2400000) + 1}"
+@router.get("/{code}", response_model=ImageOut)
+def get_image(code: str, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = LIST_CACHE
+    return services.image_out(_get(db, code))
 
 
-@router.post("", response_model=Image, status_code=201, dependencies=[Depends(require_admin)])
-async def upload_image(
+@router.get("/{code}/similar", response_model=list[ImageOut])
+def similar_images(code: str, response: Response, limit: int = Query(default=12, ge=1, le=48), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = LIST_CACHE
+    return [services.image_out(i) for i in services.similar(db, _get(db, code), limit)]
+
+
+# --- admin --------------------------------------------------------------------------
+
+def _read_upload(file: UploadFile) -> bytes:
+    chunks, size = [], 0
+    while chunk := file.file.read(1024 * 1024):
+        size += len(chunk)
+        if size > MAX_UPLOAD_BYTES:
+            raise services.CatalogError(413, f"Image is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+        chunks.append(chunk)
+    if not size:
+        raise services.CatalogError(422, "The file is empty")
+    return b"".join(chunks)
+
+
+def _raise(e: services.CatalogError):
+    raise HTTPException(status_code=e.status, detail=e.detail) from e
+
+
+# Plain `def` endpoints run in FastAPI's thread pool, so resizing never blocks other requests.
+@router.post("", response_model=ImageOut, status_code=201, dependencies=[Depends(require_admin)])
+def upload_image(
     file: UploadFile = File(...),
-    title: str = Form(..., min_length=3, max_length=140),
+    title: str = Form(..., min_length=3, max_length=200),
     category: str = Form(..., description="Category slug"),
     description: str = Form(default=""),
     tags: str = Form(default="", description="Comma-separated"),
-    kind: Literal["photo", "vector", "illustration"] = Form(default="photo"),
+    kind: Kind = Form(default="photo"),
     price_inr: int = Form(default=999, ge=0),
     model_released: bool = Form(default=False),
-    conn: sqlite3.Connection = Depends(db_dep),
+    status: Literal["published", "draft"] = Form(default="published"),
+    db: Session = Depends(get_db),
 ):
-    ext = ALLOWED_TYPES.get(file.content_type or "")
-    if not ext:
-        raise HTTPException(status_code=415, detail="Upload a JPEG, PNG or WebP image")
-    if not conn.execute("SELECT 1 FROM categories WHERE slug = ?", (category,)).fetchone():
-        raise HTTPException(status_code=422, detail=f"Unknown category '{category}'")
+    try:
+        data = _read_upload(file)
+        meta = services.ImageMeta(
+            title=title, category=category, description=description, tags=services.clean_tags(tags),
+            kind=kind, price_inr=price_inr, model_released=model_released, status=status,
+        )
+        return services.image_out(services.create_image(db, data, meta))
+    except services.CatalogError as e:
+        _raise(e)
 
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Image is larger than 25 MB")
 
-    filename = f"{secrets.token_hex(16)}{ext}"
-    path = MEDIA_DIR / filename
-    path.write_bytes(data)
-    size = image_size(path)
-    if size is None:
-        path.unlink(missing_ok=True)
-        raise HTTPException(status_code=415, detail="The file is not a readable image")
+@router.post("/bulk", response_model=BulkResult, status_code=201, dependencies=[Depends(require_admin)])
+def bulk_upload(
+    files: list[UploadFile] = File(..., description="Up to 50 images; titles come from the file names"),
+    category: str = Form(...),
+    tags: str = Form(default=""),
+    kind: Kind = Form(default="photo"),
+    price_inr: int = Form(default=999, ge=0),
+    model_released: bool = Form(default=False),
+    status: Literal["published", "draft"] = Form(default="published"),
+    db: Session = Depends(get_db),
+):
+    """Upload many images with shared details. For thousands, use the importer: python -m app.cli import."""
+    if len(files) > 50:
+        raise HTTPException(status_code=422, detail="Send at most 50 files per request")
+    created, errors = [], []
+    for f in files:
+        try:
+            meta = services.ImageMeta(
+                title=title_from_filename(f.filename or "Untitled image"), category=category,
+                tags=services.clean_tags(tags), kind=kind, price_inr=price_inr,
+                model_released=model_released, status=status,
+            )
+            created.append(services.image_out(services.create_image(db, _read_upload(f), meta)))
+        except services.CatalogError as e:
+            errors.append({"file": f.filename, "status": e.status, "detail": e.detail})
+    return {"created": created, "errors": errors}
 
-    clean_tags = ",".join(t.strip().lower() for t in tags.split(",") if t.strip())
-    code = _next_code(conn)
-    conn.execute(
-        """INSERT INTO images (code, title, description, category_slug, filename, width, height,
-                               kind, tags, price_inr, model_released)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (code, title.strip(), description.strip(), category, filename, size[0], size[1],
-         kind, clean_tags, price_inr, int(model_released)),
-    )
-    return image_out(conn.execute(f"{IMAGE_SELECT} WHERE i.code = ?", (code,)).fetchone())
+
+def title_from_filename(name: str) -> str:
+    stem = Path(name).stem.replace("_", " ").replace("-", " ")
+    title = " ".join(stem.split()).strip()
+    title = title[:1].upper() + title[1:]
+    return title if len(title) >= 3 else f"Image {title}".strip()
+
+
+@router.patch("/{code}", response_model=ImageOut, dependencies=[Depends(require_admin)])
+def edit_image(code: str, body: ImageUpdate, db: Session = Depends(get_db)):
+    try:
+        image = services.update_image(db, _get(db, code, published_only=False), body.model_dump(exclude_unset=True))
+        return services.image_out(image)
+    except services.CatalogError as e:
+        _raise(e)
 
 
 @router.delete("/{code}", status_code=204, dependencies=[Depends(require_admin)])
-def delete_image(code: str, conn: sqlite3.Connection = Depends(db_dep)):
-    row = conn.execute("SELECT filename FROM images WHERE code = ?", (code,)).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="Image not found")
-    conn.execute("DELETE FROM images WHERE code = ?", (code,))
-    # Seeded images can share a file; only remove it when nothing else points at it.
-    if not conn.execute("SELECT 1 FROM images WHERE filename = ?", (row["filename"],)).fetchone():
-        (MEDIA_DIR / row["filename"]).unlink(missing_ok=True)
+def delete_image(code: str, db: Session = Depends(get_db)):
+    services.delete_image(db, _get(db, code, published_only=False))
+
+
+@router.get("/{code}/download", dependencies=[Depends(require_admin)])
+def download_original(code: str, db: Session = Depends(get_db)):
+    """The full-resolution original. Admin-only until checkout and licences exist."""
+    image = _get(db, code, published_only=False)
+    db.execute(update(Image).where(Image.id == image.id).values(downloads=Image.downloads + 1))
+    filename = f"{image.code}{image.original_ext}"
+    target = get_storage().private_download(imaging.original_key(image.asset_key, image.original_ext), filename)
+    if isinstance(target, Path):
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="Original file is missing")
+        return FileResponse(target, filename=filename)
+    return RedirectResponse(target, status_code=302)
