@@ -196,3 +196,8 @@ button.card-media { display: block; width: 100%; padding: 0; border: 0; cursor: 
   .overlay { padding: 0; align-items: end; }
   .preview { border-radius: 20px 20px 0 0; max-height: 92vh; }
 }
+
+/* "Home" link above search results */
+.crumb { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; color: var(--muted); text-decoration: none; }
+.crumb:hover { color: var(--ink); }
+.ico.flip { transform: rotate(180deg); }

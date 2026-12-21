@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import Footer from './components/Footer';
 import Header, { TopBar } from './components/Header';
 import Toast from './components/Toast';
@@ -7,15 +7,54 @@ import Admin from './pages/Admin';
 import Home from './pages/Home';
 import Search from './pages/Search';
 
+// We restore scroll ourselves (after async content loads), so the browser should not.
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+
+const scrollPositions = new Map(); // history entry key -> scrollY
+
+/** New pages start at the top; Back/Forward return to where you were on that page. */
 function ScrollManager() {
-  const { pathname, hash } = useLocation();
+  const { pathname, hash, key } = useLocation();
+  const navType = useNavigationType();
+  const last = useRef({ pathname: null, hash: null });
+  const prevKey = useRef(key);
+
+  // Remember where the page we are leaving was scrolled. This runs during render, before the
+  // new page replaces the old one, so the browser has not yet clamped the scroll position.
+  if (prevKey.current !== key) {
+    scrollPositions.set(prevKey.current, window.scrollY);
+    prevKey.current = key;
+  }
+
   useEffect(() => {
-    if (hash) {
-      document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
-    } else {
-      window.scrollTo(0, 0);
+    if (navType === 'POP' && scrollPositions.has(key)) {
+      last.current = { pathname, hash };
+      // The page may still be loading its content; keep trying (up to ~3 s) until it is tall
+      // enough, unless the visitor starts scrolling themselves.
+      const target = scrollPositions.get(key);
+      let tries = 0;
+      let frame;
+      const stop = () => cancelAnimationFrame(frame);
+      const restore = () => {
+        window.scrollTo(0, target);
+        if (Math.abs(window.scrollY - target) > 2 && tries++ < 180) frame = requestAnimationFrame(restore);
+      };
+      restore();
+      window.addEventListener('wheel', stop, { once: true, passive: true });
+      window.addEventListener('touchstart', stop, { once: true, passive: true });
+      return () => {
+        stop();
+        window.removeEventListener('wheel', stop);
+        window.removeEventListener('touchstart', stop);
+      };
     }
-  }, [pathname, hash]);
+    const samePage = last.current.pathname === pathname && last.current.hash === hash;
+    last.current = { pathname, hash };
+    if (samePage) return undefined; // e.g. a filter change on the results page: stay put
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+    else window.scrollTo(0, 0);
+    return undefined;
+  }, [pathname, hash, key, navType]);
   return null;
 }
 

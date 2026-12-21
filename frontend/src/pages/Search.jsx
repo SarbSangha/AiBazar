@@ -35,7 +35,8 @@ export default function Search() {
   const update = (patch) => {
     const next = new URLSearchParams(params);
     Object.entries(patch).forEach(([k, v]) => (v && v !== 'all' ? next.set(k, v) : next.delete(k)));
-    setParams(next);
+    // Replace, don't push: Back should leave the results page, not undo each filter click.
+    setParams(next, { replace: true });
   };
 
   const filters = mode
@@ -53,12 +54,13 @@ export default function Search() {
     <section className="wrap" style={{ paddingTop: 48, paddingBottom: 96 }}>
       <div className="sec-head">
         <div>
+          <Link className="link t-sm crumb" to="/"><Icon name="arrow" className="flip" />Home</Link>
           <p className="eyebrow">{mode ? 'Saved on this device' : collName ? 'Collection' : 'Search'}</p>
           <h1 className="t-h1">{heading}</h1>
           {total !== null && <p className="t-meta" style={{ marginTop: 8 }}>{formatCount(total)} {total === 1 ? 'image' : 'images'}</p>}
         </div>
         {(mode || collection || q || category !== 'all' || kind !== 'all') && (
-          <Link className="link t-sm" to="/search">Clear all</Link>
+          <Link className="link t-sm" to="/search" replace>Clear all</Link>
         )}
       </div>
 

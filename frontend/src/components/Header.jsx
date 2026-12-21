@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { BRAND } from '../brand';
 import { useStore } from '../store';
 import Icon from './Icon';
@@ -25,11 +25,13 @@ export function TopBar() {
 export default function Header() {
   const { cart, saved } = useStore();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [q, setQ] = useState('');
 
   const submit = (e) => {
     e.preventDefault();
-    navigate(`/search?q=${encodeURIComponent(q.trim())}`);
+    // A new search from the results page replaces it, so Back still returns to where you were before.
+    navigate(`/search?q=${encodeURIComponent(q.trim())}`, { replace: pathname === '/search' });
   };
 
   return (
