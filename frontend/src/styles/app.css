@@ -201,3 +201,7 @@ button.card-media { display: block; width: 100%; padding: 0; border: 0; cursor: 
 .crumb { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; color: var(--muted); text-decoration: none; }
 .crumb:hover { color: var(--ink); }
 .ico.flip { transform: rotate(180deg); }
+
+/* Sections reached by #links land below the sticky header, not under it. */
+main [id] { scroll-margin-top: 88px; }
+@media (max-width: 640px) { main [id] { scroll-margin-top: 72px; } }

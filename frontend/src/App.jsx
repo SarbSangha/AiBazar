@@ -12,6 +12,31 @@ if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'm
 
 const scrollPositions = new Map(); // history entry key -> scrollY
 
+/** Scroll to a section, and keep it in place while content above it is still loading
+ *  (images and API data change the page height for a moment). Stops if the visitor scrolls. */
+function scrollToSection(id) {
+  let frame;
+  let settled = 0;
+  const started = performance.now();
+  const tick = () => {
+    const el = document.getElementById(id);
+    if (el) {
+      const offset = el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).scrollMarginTop || 0);
+      if (Math.abs(offset) > 2) { window.scrollTo(0, window.scrollY + offset); settled = 0; } else settled += 1;
+    }
+    if (settled < 20 && performance.now() - started < 3000) frame = requestAnimationFrame(tick);
+  };
+  const stop = () => cancelAnimationFrame(frame);
+  tick();
+  window.addEventListener('wheel', stop, { once: true, passive: true });
+  window.addEventListener('touchstart', stop, { once: true, passive: true });
+  return () => {
+    stop();
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchstart', stop);
+  };
+}
+
 /** New pages start at the top; Back/Forward return to where you were on that page. */
 function ScrollManager() {
   const { pathname, hash, key } = useLocation();
@@ -50,9 +75,8 @@ function ScrollManager() {
     }
     const samePage = last.current.pathname === pathname && last.current.hash === hash;
     last.current = { pathname, hash };
-    if (samePage) return undefined; // e.g. a filter change on the results page: stay put
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
-    else window.scrollTo(0, 0);
+    if (hash) return scrollToSection(hash.slice(1)); // also when clicking the same link again
+    if (!samePage) window.scrollTo(0, 0); // a filter change on the results page stays put
     return undefined;
   }, [pathname, hash, key, navType]);
   return null;

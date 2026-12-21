@@ -25,7 +25,7 @@ export default function Footer() {
               <h4>{title}</h4>
               <div className="links">
                 {links.map(([label, href]) =>
-                  href.startsWith('/') && !href.includes('#')
+                  href.startsWith('/')
                     ? <Link key={label} to={href}>{label}</Link>
                     : <a key={label} href={href}>{label}</a>,
                 )}

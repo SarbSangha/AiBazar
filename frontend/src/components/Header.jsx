@@ -48,8 +48,8 @@ export default function Header() {
       </form>
       <nav className="nav" aria-label="Main">
         <NavLink to="/search" className="row g4">Categories<Icon name="chevron" /></NavLink>
-        <a href="/#collections">Collections</a>
-        <a href="/#pricing">Pricing</a>
+        <Link to="/#collections">Collections</Link>
+        <Link to="/#pricing">Pricing</Link>
       </nav>
       <div className="grow" />
       <div className="row g4">
